@@ -13990,6 +13990,12 @@ habituales (web, móvil y escritorio).
 
 ** CI/CD: construir el artefacto y actualizar web, móvil y escritorio
 
+Para el detalle de conceptos, archivos YAML, artifacts, secrets y
+disparadores, vea la
+[[*Guía de GitHub Actions (fundamentos, archivos y posibilidades)][Guía
+de GitHub Actions]] más abajo. Aquí el foco es el mapa CI/CD aplicado
+a web, móvil y escritorio.
+
 Hasta aquí construyeron de forma manual:
 
 - =flutter build web= → carpeta (y luego imagen Docker),
@@ -14321,6 +14327,381 @@ teléfono necesita el =apk= (o la tienda).
 
 No se requiere publicación en Play Store ni App Store. Sí se espera que comprendan la
 cadena *commit → build → artefacto → actualizar el cliente*.
+
+La guía siguiente profundiza *solo* en GitHub Actions: el mecanismo
+concreto que muchas organizaciones usan para esa cadena.
+
+
+** Guía de GitHub Actions (fundamentos, archivos y posibilidades)
+
+GitHub Actions es el servicio de *automatización* integrado en
+GitHub. Ejecuta flujos de trabajo (workflows) cuando ocurren eventos
+en el repositorio: un =push=, un pull request, un tag, una
+publicación de release, una ejecución manual, una programación
+horaria, etc.
+
+No sustituye a Git. Git guarda el historial; Actions *reacciona* a
+ese historial (y a otros eventos) para construir, probar, publicar o
+notificar.
+
+*** Por qué existe (razón de su creación)
+
+Antes de Actions (y de herramientas equivalentes), el patrón habitual
+era:
+
+1. cada persona compilaba en su máquina;
+2. un servidor de integración continuo *aparte* (Jenkins, TeamCity,
+   etc.) se configuraba a mano y se conectaba al repositorio;
+3. los scripts de despliegue vivían en otro lado, a menudo sin el
+   mismo control de versiones que el código.
+
+Eso generaba fricción: «en mi laptop pasa», configuraciones no
+reproducibles y un producto (el pipeline) desacoplado del repo.
+
+GitHub Actions nace para *acercar la automatización al propio
+repositorio*:
+
+- el pipeline se versiona junto al código (=.github/workflows/*.yml=);
+- cualquier clon ve las mismas reglas de construcción;
+- no hace falta mantener un Jenkins solo para tareas estándar de
+  build/test/release en proyectos alojados en GitHub;
+- el evento de Git (push, PR, tag) dispara la máquina de forma
+  uniforme.
+
+En resumen: Actions responde a la necesidad de *CI/CD como código*
+dentro del ecosistema GitHub, con runners listos y un mercado de
+acciones reutilizables.
+
+*** Qué cambió respecto a prácticas anteriores
+
+| Antes (típico) | Con GitHub Actions |
+|----------------|--------------------|
+| Script local o servidor CI externo | Workflow YAML en el repo |
+| «Funciona en la PC del responsable de release» | Runner limpio en cada ejecución |
+| Artefactos pasados por chat o carpetas compartidas | Artifacts y Releases del propio GitHub |
+| Secretos en archivos del disco del servidor | Secrets cifrados del repositorio/organización |
+| Documentar el pipeline en un wiki aparte | El pipeline *es* un archivo revisable en el PR |
+
+Otras tecnologías (GitLab CI, Azure Pipelines, CircleCI, Jenkins)
+resuelven el mismo problema con otros YAML o Groovy. Actions es la
+opción nativa cuando el remoto canónico es GitHub. El *concepto*
+(evento → job → pasos → artefacto) es transferible.
+
+*** Conceptos básicos (vocabulario)
+
+| Término | Significado |
+|---------|-------------|
+| *Workflow* | Archivo YAML que describe cuándo y qué automatizar |
+| *Event* (=on:=) | Disparador (=push=, =pull_request=, =workflow_dispatch=, =schedule=, …) |
+| *Job* | Unidad que corre en un runner (puede haber varios en paralelo) |
+| *Runner* | Máquina virtual o contenedor que ejecuta el job (=ubuntu-latest=, =windows-latest=, =macos-latest=, o self-hosted) |
+| *Step* | Paso dentro del job: un comando =run:= o una *action* =uses:= |
+| *Action* | Pieza reutilizable publicada (p. ej. =actions/checkout@v4=) |
+| *Artifact* | Archivo o carpeta que el job sube para descargar después (apk, zip, informes) |
+| *Secret* | Variable sensible inyectada en tiempo de ejecución |
+| *Cache* | Almacenamiento de dependencias entre ejecuciones para ahorrar tiempo |
+| *Environment* | Contexto de despliegue (staging/producción) con protecciones opcionales |
+
+*** Dónde viven los archivos (qué se «sube» al repo)
+
+GitHub solo busca workflows en:
+
+#+begin_example
+<raíz-del-repositorio>/
+  .github/
+    workflows/
+      ci.yml
+      release-apk.yml
+      …
+    DEPENDABOT / ISSUE_TEMPLATE / …   (otros usos de .github/)
+#+end_example
+
+Reglas importantes:
+
+1. El directorio debe llamarse exactamente =.github/workflows/= en la
+   *raíz* del remoto que Actions observa.
+2. Los archivos suelen ser =.yml= o =.yaml=.
+3. Si el proyecto Flutter está en una subcarpeta de un monorepo, el
+   workflow sigue en la raíz; dentro se usa =defaults.run.working-directory=
+   o =cd=.
+4. Si =microservicios-entregas= es un *otro* repositorio, su propio
+   =.github/workflows/= aplica solo a ese remoto.
+
+*Qué sí versionar*
+
+- los YAML de workflows;
+- scripts llamados por esos workflows (=scripts/build.sh=);
+- =Dockerfile= referenciados por el pipeline;
+- documentación breve en el README («cómo se dispara el release»).
+
+*Qué no versionar (se generan en el runner o se guardan como Artifact/Release)*
+
+- =build/=, =dist/= locales,
+- =.apk=, =.aab=, zips de escritorio (mejor como Artifact o Release),
+- keystores y tokens (van en *Secrets*),
+- =node_modules/=, caches de Gradle, etc.
+
+El código fuente *sí* se «sube» vía =git push=; Actions hace
+=checkout= de ese commit. Los *artefactos de compilación* no hace
+falta meterlos en Git: el job los construye y los publica aparte.
+
+*** Anatomía mínima de un workflow
+
+#+begin_src yaml
+name: CI básico
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Ejemplo de comando
+        run: echo "Commit ${{ github.sha }}"
+#+end_src
+
+Lectura línea a línea:
+
+- =name=: título en la pestaña Actions.
+- =on=: eventos que disparan el flujo.
+- =jobs.build=: un trabajo llamado =build=.
+- =runs-on=: imagen del runner.
+- =actions/checkout@v4=: clona el repo en el runner (sin esto no hay
+  archivos del proyecto).
+- =run:=: comando de shell (bash en Linux/macOS, PowerShell en
+  Windows salvo que se indique otra cosa).
+
+*** Qué se puede hacer con Actions (mapa de posibilidades)
+
+**** Integración continua (CI)
+
+- instalar lenguajes (Python, Node, Java, Flutter…);
+- =lint=, tests unitarios, =flutter analyze=, =pytest=;
+- construir el proyecto y fallar el PR si el build rompe;
+- matrices (=strategy.matrix=) para probar varias versiones de
+  Python/Flutter/SO.
+
+**** Entrega de artefactos
+
+- =actions/upload-artifact=: guarda =apk=, =build/web=, informes
+  HTML, coberturas; se descargan desde la ejecución del workflow
+  (retención limitada configurable);
+- =softprops/action-gh-release= (u otras): adjunta binarios a un
+  *GitHub Release* cuando hay un tag =v1.2.0=;
+- publicar imágenes Docker en GHCR o Docker Hub (=docker/build-push-action=).
+
+**** Despliegue continuo (CD)
+
+- copiar estáticos a un servidor (SSH, rsync);
+- actualizar un servicio en la nube (según proveedor);
+- =docker compose pull && up= en un host con acceso;
+- entornos con aprobación manual antes de producción.
+
+**** Calidad y seguridad
+
+- escaneo de dependencias, análisis estático;
+- firmar commits de release (casos avanzados);
+- políticas: exigir que el workflow pase antes de merge.
+
+**** Operación del propio GitHub
+
+- etiquetar issues, validar plantillas de PR,
+- cron (=schedule=) para tareas periódicas (regenerar datos, avisar
+  caducidad).
+
+**** Lo que *no* conviene pedirle como primer uso
+
+- ser la única copia de seguridad del código (eso es Git + remotos);
+- guardar secretos en el YAML en claro;
+- compilar horas de video o cargas enormes sin diseñar costo/tiempo;
+- reemplazar el criterio de diseño del dominio (sigue siendo humano).
+
+*** Disparadores (=on:=) más usados en clase y en producción
+
+#+begin_src yaml
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:        # botón "Run workflow" en la UI
+  schedule:
+    - cron: '0 6 * * 1'     # ejemplo: lunes 06:00 UTC
+#+end_src
+
+| Disparador | Uso típico |
+|------------|------------|
+| =pull_request= | Verificar que el PR no rompe el build |
+| =push= a =main= | CI tras integrar; a veces publicar imagen =latest= |
+| =push= de tags =v*= | Release: apk, zip, changelog |
+| =workflow_dispatch= | Demostración en el salón sin crear tag |
+| =schedule= | Mantenimiento periódico |
+
+*** Runners y qué implica cada sistema operativo
+
+| Runner | Para qué sirve en este curso |
+|--------|------------------------------|
+| =ubuntu-latest= | Web, Linux desktop, APK (con SDK), imágenes Docker |
+| =windows-latest= | =flutter build windows= |
+| =macos-latest= | =flutter build macos= / iOS (cuenta Apple aparte) |
+| Self-hosted | Máquina propia del laboratorio (más control, más responsabilidad) |
+
+El runner es efímero: al terminar el job, el disco se pierde salvo
+lo que se haya subido como Artifact, Release o registro de imágenes.
+Por eso el pipeline debe *producir* salidas explícitas.
+
+*** Artifacts: qué archivos «se suben» y a dónde
+
+Hay que distinguir tres destinos:
+
+1. *Git (=git push=).* Código fuente y workflows. No el =apk= de
+   cada intento.
+2. *Artifact del workflow.* Salida temporal asociada a una
+   ejecución: útil para bajar el =apk= desde la pestaña Actions.
+3. *Release / registro.* Publicación duradera versionada (=v0.1.0=,
+   imagen =:1.2.0=).
+
+Ejemplo de subida de artefacto:
+
+#+begin_src yaml
+- uses: actions/upload-artifact@v4
+  with:
+    name: android-apk
+    path: cliente_flutter/build/app/outputs/flutter-apk/app-release.apk
+#+end_src
+
+Descarga en otro job:
+
+#+begin_src yaml
+- uses: actions/download-artifact@v4
+  with:
+    name: android-apk
+    path: dist/
+#+end_src
+
+*** Secrets y variables
+
+En el repositorio: *Settings → Secrets and variables → Actions*.
+
+- =secrets.TOKEN=: no aparece en los logs (enmascarado);
+- se referencian como =${{ secrets.TOKEN }}=;
+- las variables no secretas pueden ir en =vars= o en =env:= del YAML.
+
+Nunca impriman un secreto con =echo=. Nunca lo commiten en el
+=Dockerfile= ni en =pubspec=.
+
+*** Jobs en paralelo y dependencias
+
+#+begin_src yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps: [ … ]
+
+  build-apk:
+    needs: test          # solo si test pasó
+    runs-on: ubuntu-latest
+    steps: [ … ]
+#+end_src
+
+Varios jobs sin =needs= corren en paralelo (web + apk + windows a la
+vez). =needs= impone un orden (probar → construir → publicar).
+
+*** Acciones del marketplace frente a =run:= propio
+
+- =uses: actions/checkout@v4=: acción mantenida por GitHub.
+- =uses: subosito/flutter-action@v2=: instala Flutter en el runner.
+- =run: flutter build apk=: comando de ustedes; máximo control.
+
+Fijen versiones (=@v4=, commit SHA en entornos estrictos) para no
+recibir cambios inesperados de una acción «mutable».
+
+*** Relación con contenedores
+
+Actions puede:
+
+- construir con Docker en el runner (=docker build=);
+- ejecutar un step *dentro* de un contenedor (=container:= en el job);
+- publicar a GHCR.
+
+Recuerde la distinción del apartado de CI/CD: el contenedor puede
+ser *fábrica* (compilar Flutter) o *producto* (imagen nginx del
+front). Actions automatiza ambos; no los confunde por sí solo.
+
+*** Flujo completo recomendado para el demo del curso
+
+#+begin_example
+1. Código en GitHub (repo propio o monorepo con workflow en la raíz)
+2. Push / PR     →  workflow CI (analyze + build web)
+3. Tag v0.1.0    →  workflow de artefactos (web, linux, apk, windows)
+4. Artifacts / Release  →  descarga el equipo
+5. Actualizar clientes  →  instalar apk, desplegar web, etc.
+6. Backend        →  docker compose (pipeline aparte o el mismo repo)
+#+end_example
+
+El archivo
+=proyectos/microservicios-entregas/.github/workflows/artefactos-cliente.yml=
+es una instancia concreta de este esquema (condicionado a que ese
+directorio sea la raíz del remoto o a que el YAML se mueva a la raíz
+del monorepo).
+
+*** Cómo leer un fallo en Actions
+
+1. Abra la pestaña *Actions* → ejecución en rojo.
+2. Identifique el *job* y el *step* que falló.
+3. Lea el log: ¿faltó dependencia? ¿test? ¿ruta incorrecta?
+4. Reproduzca el mismo comando en local o en un contenedor equivalente.
+5. Corrija en una rama, push, verifique el check verde en el PR.
+
+El log del runner es la evidencia; no basta con «en mi máquina
+compila» si el workflow usa otra versión de Flutter o de Java.
+
+*** Costos y límites (noción)
+
+GitHub ofrece minutos gratuitos según el plan y el tipo de cuenta
+(pública/privada). Runners =macos= y =windows= consumen más minutos
+que =ubuntu=. Para el curso: preferir Ubuntu para web/apk/linux y
+reservar Windows/macOS a demostraciones puntuales.
+
+*** Errores frecuentes
+
+| Situación | Causa habitual | Qué revisar |
+|-----------|----------------|-------------|
+| No aparece el workflow | YAML fuera de =.github/workflows= en la raíz | Ruta exacta en el remoto |
+| Checkout vacío / sin archivos | Falta =actions/checkout= | Primer step del job |
+| =flutter: command not found= | No se instaló Flutter en el runner | =flutter-action= o contenedor |
+| Artifact vacío | =path= incorrecto tras el build | Listar directorios en un step de depuración |
+| Secret =null= | Nombre mal escrito o no definido | Settings → Secrets |
+| PR verde en local y rojo en CI | Versión distinta de SDK | Fijar versión en el workflow |
+| Windows falla en =ubuntu= | Se pidió build Windows en Linux | Job =windows-latest= |
+
+*** Checklist para activar Actions en su proyecto
+
+1. Repo en GitHub con Actions habilitado (permisos de workflows).
+2. Archivo bajo =.github/workflows/*.yml= en la raíz efectiva.
+3. =checkout= + instalación de la toolchain + comando de build.
+4. =upload-artifact= o Release para recuperar binarios.
+5. Secrets solo para lo sensible.
+6. Badge o enlace en el README (opcional) a la última ejecución.
+7. Al menos un =workflow_dispatch= para demostrar en clase sin tag.
+
+*** Cierre
+
+GitHub Actions existe para convertir el repositorio en la *fuente de
+verdad* también del proceso de construcción y entrega. Los archivos
+que importan en Git son el código y los YAML; los binarios se
+producen en el runner y se distribuyen como artifacts o releases.
+Con ello cambian la práctica («cada quien compila») hacia una
+práctica reproducible (evento → job → artefacto), alineada con el
+apartado de CI/CD y con la actualización de clientes web, móvil y
+escritorio.
 
 
 ** Comparación rápida: dónde vive cada cosa
