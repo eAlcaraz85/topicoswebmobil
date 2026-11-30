@@ -13992,8 +13992,7 @@ habituales (web, móvil y escritorio).
 
 Para el detalle de conceptos, archivos YAML, artifacts, secrets y
 disparadores, vea la
-[[*Guía de GitHub Actions (fundamentos, archivos y posibilidades)][Guía
-de GitHub Actions]] más abajo. Aquí el foco es el mapa CI/CD aplicado
+[[*Guía de GitHub Actions (fundamentos, archivos y posibilidades)][Guí de GitHub Actions]] más abajo. Aquí el foco es el mapa CI/CD aplicado
 a web, móvil y escritorio.
 
 Hasta aquí construyeron de forma manual:
