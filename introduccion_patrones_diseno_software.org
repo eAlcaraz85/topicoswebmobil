@@ -13992,8 +13992,12 @@ habituales (web, móvil y escritorio).
 
 Para el detalle de conceptos, archivos YAML, artifacts, secrets y
 disparadores, vea la
-[[*Guía de GitHub Actions (fundamentos, archivos y posibilidades)][Guí de GitHub Actions]] más abajo. Aquí el foco es el mapa CI/CD aplicado
-a web, móvil y escritorio.
+[[*Guía de GitHub Actions (fundamentos, archivos y posibilidades)][Guía
+de GitHub Actions]] más abajo. El caso concreto =entregas_ui=
+(productos, microservicios y YAML comentado) está en
+[[*Tutorial: proyecto =entregas_ui= + Actions (web, escritorio, móvil)][Tutorial:
+entregas_ui + Actions]]. Aquí el foco es el mapa CI/CD aplicado a
+web, móvil y escritorio.
 
 Hasta aquí construyeron de forma manual:
 
@@ -14701,6 +14705,250 @@ Con ello cambian la práctica («cada quien compila») hacia una
 práctica reproducible (evento → job → artefacto), alineada con el
 apartado de CI/CD y con la actualización de clientes web, móvil y
 escritorio.
+
+
+** Tutorial: proyecto =entregas_ui= + Actions (web, escritorio, móvil)
+
+Este tutorial recorre el cliente Flutter =entregas_ui= (ruta habitual
+en el laboratorio: =~/pflutter/entregas_ui=) y el workflow
+=.github/workflows/build-apps.yml=, línea por línea en lo esencial.
+El backend sigue siendo
+=TopicosMW/proyectos/microservicios-entregas= (gateway, pedidos,
+recomendar, Docker Compose).
+
+*** Diagnóstico: ¿estaba preparado?
+
+La plantilla inicial de =entregas_ui= *no* estaba lista para el
+semestre:
+
+| Elemento | Estado inicial | Estado preparado |
+|----------|----------------|------------------|
+| UI | Contador de demo (y código incompleto) | Productos + pedido + acerca |
+| HTTP al gateway | No | =package:http= + =API_BASE= |
+| Microservicios | Desacoplado / ausente | =GET /productos.json=, =POST /pedidos= |
+| Contenedor del front | No | =Dockerfile= multi-etapa (web → nginx) |
+| GitHub Actions | No | =build-apps.yml= (web, Linux, APK, Windows) |
+
+El recomendador (=.joblib=) permanece en el servicio *recomendar*;
+Flutter solo consume JSON.
+
+*** Mapa del sistema
+
+#+begin_example
+entregas_ui  (un código → varios builds)
+   │
+   ├─ GET  /productos.json     → catálogo (nginx del gateway)
+   └─ POST /pedidos            → pedidos → recomendar
+                                      │
+docker compose (gateway :8080, pedidos, recomendar)
+#+end_example
+
+*** Qué hace cada archivo importante del proyecto Flutter
+
+**** Raíz del proyecto
+
+| Archivo | Función |
+|---------|---------|
+| =pubspec.yaml= | Nombre del paquete, versión (=1.0.0+1=), SDK Dart, dependencias (=http=, =flutter=). Es el manifiesto del proyecto. |
+| =pubspec.lock= | Versiones *exactas* resueltas. Debe versionarse en apps para builds reproducibles. |
+| =analysis_options.yaml= | Reglas del analizador estático (=flutter analyze= / lints). |
+| =README.md= | Cómo ejecutar, construir y enlazar con Compose. |
+| =entregas_ui.iml= | Metadatos del IDE IntelliJ/Android Studio; no es necesario para CI. |
+| =lib/main.dart= | Código de la aplicación (productos, pedido, acerca). |
+| =Dockerfile= | Construye la imagen del *front web* (compila Flutter y sirve con nginx). |
+| =.github/workflows/build-apps.yml= | Tubería que genera web, Linux, APK y Windows. |
+
+**** Android (=android/=)
+
+| Archivo / pieza | Función |
+|-----------------|---------|
+| =settings.gradle.kts= | Qué módulos Gradle forman el proyecto Android. |
+| =build.gradle.kts= (raiz android) | Configuración Gradle de nivel proyecto. |
+| =app/build.gradle.kts= | SDK, applicationId, firma, dependencias del módulo =app=. |
+| =gradle.properties= | Propiedades JVM/Gradle (memoria, flags). |
+| =gradlew= / =gradlew.bat= | Wrapper: permite construir con la versión de Gradle fijada sin instalarla a mano. |
+| =local.properties= | Rutas locales (SDK). *No* se sube a Git (máquina-específico). |
+| =AndroidManifest.xml= | Permisos (=INTERNET=), =usesCleartextTraffic= en desarrollo, activity principal. |
+| =MainActivity.kt= | Activity anfitriona del motor Flutter. |
+| =GeneratedPluginRegistrant.java= | Registro generado de plugins; no se edita a mano. |
+| =launch_background.xml= | Splash / fondo de arranque. |
+| =entregas_ui_android.iml= | Metadato del IDE; irrelevante para Actions. |
+
+**** Otros destinos
+
+| Carpeta | Función |
+|---------|---------|
+| =web/= | =index.html= y manifiestos del destino web. |
+| =linux/=, =windows/=, =macos/= | Embebidos nativos de escritorio. |
+| =ios/= | Proyecto Xcode (Mac). |
+| =build/= | Salidas de compilación; en =.gitignore=. |
+
+*** Cómo probar el enlace con microservicios
+
+#+begin_src shell
+# Terminal 1 — backend
+cd ~/Materias/TopicosMW/proyectos/microservicios-entregas
+docker compose up --build
+
+# Terminal 2 — cliente
+cd ~/pflutter/entregas_ui
+flutter pub get
+flutter run -d chrome --dart-define=API_BASE=http://127.0.0.1:8080
+#+end_src
+
+En la app: pestaña *Productos* (lista) → abrir uno → *Crear pedido /
+recomendar*. Debe responder el medio sugerido desde el servicio
+=recomendar=.
+
+*** El YAML de Actions: qué hace cada bloque
+
+Archivo: =.github/workflows/build-apps.yml=.
+
+**** Cabecera y disparadores
+
+#+begin_src yaml
+name: Construir apps (web, escritorio, móvil)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+#+end_src
+
+| Clave | Significado |
+|-------|-------------|
+| =name= | Título visible en la pestaña Actions. |
+| =workflow_dispatch= | Permite ejecutar el flujo a mano (demo en clase). |
+| =push.tags: v*= | Al subir =v0.1.0=, además de construir, el job =release= publica binarios. |
+
+**** Variables globales
+
+#+begin_src yaml
+env:
+  API_BASE_DESKTOP: http://127.0.0.1:8080
+  API_BASE_ANDROID: http://10.0.2.2:8080
+#+end_src
+
+Se inyectan en =flutter build … --dart-define=API_BASE=…=. Escritorio
+y web usan la IP de la máquina anfitriona; el emulador Android usa
+=10.0.2.2=.
+
+**** Job =web= — aplicación web
+
+| Step | Qué hace |
+|------|----------|
+| =actions/checkout@v4= | Clona el commit en el runner. |
+| =subosito/flutter-action@v2= | Instala Flutter =stable=. |
+| =flutter pub get= | Descarga dependencias del =pubspec.lock=. |
+| =flutter build web --release= | Genera =build/web/= (HTML/JS). |
+| =upload-artifact= (=name: web=) | Guarda esa carpeta para descarga o para el job =release=. |
+
+Resultado: sitio estático. Puede servirse con nginx, Pages o la
+imagen del =Dockerfile=.
+
+**** Job =linux= — escritorio Linux
+
+Además de checkout y Flutter:
+
+| Step | Qué hace |
+|------|----------|
+| =apt-get install clang cmake ninja pkg-config libgtk-3-dev= | Toolchain nativo del embedder Linux. |
+| =flutter config --enable-linux-desktop= | Activa el destino. |
+| =flutter build linux --release= | Produce el bundle en =build/linux/x64/release/bundle/=. |
+| =tar -czf …= | Empaqueta el bundle en un =.tar.gz=. |
+| =upload-artifact= | Publica =linux-desktop=. |
+
+**** Job =android= — aplicación móvil (=apk=)
+
+| Step | Qué hace |
+|------|----------|
+| =setup-java@v4= (17) | JDK para Gradle. |
+| =android-actions/setup-android= | SDK/platform-tools en el runner. |
+| =flutter build apk --release= | Invoca Gradle (=gradlew=) y genera =app-release.apk=. |
+| =upload-artifact= | Publica el =apk=. |
+
+No sube el =apk= a Git: lo construye la tubería. =local.properties=
+no hace falta en CI (el action configura el SDK).
+
+**** Job =windows= — escritorio Windows
+
+| Step | Qué hace |
+|------|----------|
+| =runs-on: windows-latest= | Runner con toolchain Visual Studio. |
+| =flutter build windows --release= | Genera =build/windows/x64/runner/Release/=. |
+| =Compress-Archive= | Crea =entregas-ui-windows-x64.zip=. |
+| =upload-artifact= | Publica =windows-desktop=. |
+
+No puede ejecutarse en =ubuntu-latest=.
+
+**** Job =release= — empaquetado durable
+
+| Clave | Significado |
+|-------|-------------|
+| =needs: [web, linux, android, windows]= | Solo corre si los cuatro builds pasaron. |
+| =if: startsWith(github.ref, 'refs/tags/')= | Solo cuando el evento fue un tag. |
+| =download-artifact= | Reúne lo subido por los jobs previos. |
+| =softprops/action-gh-release= | Adjunta tar/zip/apk al Release de GitHub. |
+
+**** Diagrama del workflow
+
+#+begin_example
+workflow_dispatch  o  tag v*
+         │
+         ├──────────────┬──────────────┬──────────────┐
+         ▼              ▼              ▼              ▼
+       web           linux         android        windows
+     (artifact)    (artifact)     (artifact)     (artifact)
+         │              │              │              │
+         └──────────────┴──────┬───────┴──────────────┘
+                               ▼
+                     release (solo si tag)
+                     → GitHub Release
+#+end_example
+
+*** Contenedores: frontend y backend
+
+1. *Backend (ya existía):* =docker compose up= levanta gateway,
+   pedidos y recomendar. Ahí vive el recomendador.
+2. *Frontend web (nuevo =Dockerfile= en =entregas_ui=):*
+
+#+begin_src shell
+cd ~/pflutter/entregas_ui
+docker build -t entregas-ui-web --build-arg API_BASE=http://127.0.0.1:8080 .
+docker run --rm -p 3000:80 entregas-ui-web
+#+end_src
+
+Actions *puede* añadir un job que haga =docker build= y =push= a
+GHCR; el YAML actual prioriza los cuatro artefactos de cliente
+(web/linux/apk/windows). El concepto es el mismo que en la guía de
+Actions.
+
+*** Cómo disparar la tubería
+
+#+begin_src shell
+cd ~/pflutter/entregas_ui
+git init    # si aún no es un repo propio
+git add .
+git commit -m "Cliente Flutter entregas_ui con productos y Actions"
+# crear remoto en GitHub y push de main
+git tag v0.1.0
+git push origin v0.1.0
+#+end_src
+
+O bien: pestaña *Actions* → *Construir apps* → *Run workflow*.
+
+*** Checklist de verificación académica
+
+1. =docker compose= arriba; =curl= a =/productos.json= y =/pedidos=.
+2. =flutter run= muestra productos y obtiene un =medio= del
+   recomendador.
+3. Actions en verde para web (como mínimo); idealmente los cuatro
+   jobs.
+4. El =apk= o el zip de escritorio se descargan del Artifact/Release,
+   no del chat.
+5. Se distingue claramente: *modelo en el servidor* frente a *UI en
+   Flutter*.
 
 
 ** Comparación rápida: dónde vive cada cosa

@@ -1,0 +1,58 @@
+[
+  {
+    "id": "p1",
+    "nombre": "Kit de muestra frágil",
+    "descripcion": "Paquete pequeño, alto valor, requiere cuidado en el traslado.",
+    "peso_kg": 0.31,
+    "largo_cm": 11.7,
+    "ancho_cm": 7.6,
+    "alto_cm": 10.6,
+    "volumen_l": 0.94,
+    "valor_mxn": 4603,
+    "fragil": 1,
+    "refrigerado": 0,
+    "prioridad_sugerida": "mismo_dia"
+  },
+  {
+    "id": "p2",
+    "nombre": "Caja de abarrotes",
+    "descripcion": "Envío estándar de despensa seca.",
+    "peso_kg": 2.4,
+    "largo_cm": 30,
+    "ancho_cm": 20,
+    "alto_cm": 18,
+    "volumen_l": 10.8,
+    "valor_mxn": 789,
+    "fragil": 0,
+    "refrigerado": 0,
+    "prioridad_sugerida": "normal"
+  },
+  {
+    "id": "p3",
+    "nombre": "Medicamento refrigerado",
+    "descripcion": "Requiere cadena de frío y prioridad elevada.",
+    "peso_kg": 0.54,
+    "largo_cm": 17.3,
+    "ancho_cm": 10.7,
+    "alto_cm": 15,
+    "volumen_l": 2.78,
+    "valor_mxn": 1200,
+    "fragil": 0,
+    "refrigerado": 1,
+    "prioridad_sugerida": "mismo_dia"
+  },
+  {
+    "id": "p4",
+    "nombre": "Documentos urgentes",
+    "descripcion": "Sobre ligero para zona centro.",
+    "peso_kg": 0.2,
+    "largo_cm": 35,
+    "ancho_cm": 25,
+    "alto_cm": 2,
+    "volumen_l": 1.75,
+    "valor_mxn": 50,
+    "fragil": 0,
+    "refrigerado": 0,
+    "prioridad_sugerida": "mismo_dia"
+  }
+]
